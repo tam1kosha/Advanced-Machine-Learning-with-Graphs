@@ -1,0 +1,599 @@
+% Final report, COMP 5222 (HKUST). Compile from this folder inside the repository:
+%   pdflatex report && pdflatex report      (or latexmk -pdf report; or upload the repository to Overleaf
+%   and set report/report.tex as the main file). Figures are read from ../outputs/figures/.
+\documentclass[10pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\graphicspath{{../outputs/figures/}{outputs/figures/}}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=1pt,topsep=3pt}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\kk}{k}
+
+\begin{document}
+
+\begin{center}
+\rule{\textwidth}{1.5pt}\\[6pt]
+{\LARGE\bfseries Skilled or Lucky? Early Trader Typing on\\[2pt] Prediction-Market Graphs with Market-Resolved Labels}\\[6pt]
+\rule{\textwidth}{0.5pt}\\[8pt]
+\begin{tabular}{ccc}
+\textbf{Temirlan Mukhanov} & \textbf{Zikang Lin} & \textbf{Kaan Bayraktar}\\
+21020584 & 21416434 & 21430222\\
+\small\href{mailto:tmukhanov@connect.ust.hk}{tmukhanov@connect.ust.hk} &
+\small\href{mailto:cooper.lin@connect.ust.hk}{cooper.lin@connect.ust.hk} &
+\small\href{mailto:kibayraktar@connect.ust.hk}{kibayraktar@connect.ust.hk}
+\end{tabular}\\[6pt]
+{\small COMP 5222 Advanced Graph Machine Learning, HKUST \textbullet{} Final report \textbullet{} November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent
+Every trade on Polymarket is public and every market eventually resolves, so the quality of each
+wallet's bets can be scored without any manual labelling. We asked whether a graph neural network
+can tell, from a wallet's first few trades and its position in the trading graph, how well it will
+bet later, and whether the graph helps beyond the wallet's own trades. We built a leakage-controlled
+pipeline on at least 60M trades per period: labels from a calibrated skill test, a heterogeneous wallet--market
+graph frozen at a cutoff with counterparty, position and ``moved-first'' relations, and an inductive
+setting in which new wallets enter as query nodes through their first $\kk$ trades. Three findings
+hold in two six-month periods. (1) Betting quality is a persistent wallet trait, but almost only on
+the losing side. (2) It is predictable from a single trade if the model is trained on a continuous
+edge target: XGBoost on the wallet's own first trade reaches a correlation of 0.22--0.26 with later
+results, whereas the same model trained on the proposal's binary ``skilled'' label ranks new wallets
+backwards. (3) The graph adds nothing: GraphSAGE and a heterogeneous GraphSAGE stay within $\pm$0.02
+of XGBoost across five GNN settings and with extra market nodes, and fall about 0.01 below it in the
+second period. A success rule fixed before the experiments fails in all 17 tests (graph model $\times$ setting $\times$ period).
+\end{abstract}
+
+% =====================================================================================================
+\section{Introduction}
+
+Prediction markets record every trade on a public blockchain, and every market resolves to 0 or 1.
+Together these give something rare in graph machine learning: a large transaction graph whose nodes
+can be labelled by the market itself. Our proposal used this to define four trader types
+(skilled or lucky winners, unlucky skilled traders and unskilled losers) and asked whether a graph
+model could recover a wallet's type from its \emph{first few trades}, long before a statistical test
+has enough resolved bets to decide, and especially for \emph{new} wallets that have no history.
+The intuition was that a new wallet's first trades already connect it to counterparties, markets and
+traders it moves with, and that this neighbourhood might reveal informed flow.
+
+We fixed the success criterion in the proposal (\S5): the graph claim holds only if a graph model
+beats both a history-only test and XGBoost on new wallets at every $\kk \le 10$ observed trades.
+This report describes what we built, how the question changed when the original label turned out to
+be unlearnable, and why we conclude that the trading graph adds no information here.
+
+\paragraph{Contributions.}
+\begin{itemize}
+\item A time-correct pipeline from raw Polymarket trades to market-resolved wallet labels, with a
+  calibrated skill test, a frozen heterogeneous graph and an inductive first-$\kk$ setting in which
+  scored wallets only receive messages (Section~\ref{sec:setup}). Leakage conditions are asserted in
+  code for every $\kk$; every statistical procedure has a test under a simulated null.
+\item A diagnosis of the label (Section~\ref{sec:label}): the binary ``better than luck'' target
+  rewards noisy wallets, so models trained on it rank new wallets backwards. The continuous edge
+  behind it is a persistent, one-sided trait that a model can learn from one trade.
+\item A careful, pre-registered null for the graph (Section~\ref{sec:graph}): two GNNs, five settings,
+  market nodes created as of each wallet's arrival, and a second period, all with paired confidence
+  intervals against the same wallets.
+\end{itemize}
+
+% =====================================================================================================
+\section{Problem setup}\label{sec:setup}
+
+\subsection{Data and periods}
+We use \code{vgregoire/polymarket-users}~\cite{akey2026,hfdata} (CC-BY 4.0): day-partitioned trades
+with maker, taker, price, size and side, plus market metadata and resolutions. A \emph{fill} is one
+trade between a taker and a maker. Every fill is mapped to the market's outcome-0 token (buying token 1
+at price $p$ equals selling token 0 at $1-p$); we keep binary markets ($>$99.99\% of tokens) and drop
+self-trades. Each \emph{period} has a six-month graph window before a cutoff and a six-month label
+window after it (Table~\ref{tab:data}). Period~1 is the main analysis; period~2 repeats the key
+experiments on a GPU server.
+
+\begin{table}[t]
+\centering\small
+\caption{The two periods. Labelled wallets: wallets with $\ge 30$ resolved bets after their first trade
+in the label window ($\kk = 1$). New: no trade in the graph window.}
+\label{tab:data}
+\begin{tabular}{lcc}
+\toprule
+& Period 1 & Period 2\\
+\midrule
+graph window & Jul--Dec 2024 & Jan--Jun 2025\\
+cutoff & 1 Jan 2025 & 1 Jul 2025\\
+label window & Jan--Jun 2025 & Jul--Dec 2025\\
+fills (graph / label window) & 30.4M / 31.0M & 31.0M / about 3$\times$ more (by download size)\\
+frozen graph & 633k wallets, 13.3k markets & rebuilt on the server\\
+labelled wallets at $\kk=1$ (new / existing) & 34,980 (18,984 / 15,996) & 76,585 (57,112 / 19,473)\\
+mean label bets per labelled wallet & 74 & 177\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Bets, edge and the skill test}
+A \emph{bet} is a wallet's net position in one market: fills in one market share one outcome, so
+counting them separately would overstate the evidence. For bet $m$ with fills $i$ (direction
+$s_i = \pm 1$, shares $q_i$, price $p_i$) we set $A = \sum_i s_i q_i / \sum_i q_i$ (net direction) and
+$C = \sum_i s_i q_i \pi(p_i) / \sum_i q_i$, where $\pi$ is a favourite--longshot calibration fitted
+by isotonic regression on markets that closed before the cutoff, every market weighted equally (a
+per-fill fit is dominated by the 2024 US election). Bets with $|A| < 0.1$ (round trips) are dropped.
+The bet's \emph{edge} is $d_m = A\,W_m - C$: outcome minus calibrated price, per share. A wallet's skill
+statistic is the mean edge $T$ over its bets; under the null of no skill each outcome is an independent
+Bernoulli draw at the calibrated price, which gives a null mean $\mu_0$, a null standard deviation
+$s$ and a score $z = (T - \mu_0)/s$. One-sided $p$-values are corrected across wallets with
+Benjamini--Hochberg~\cite{bh1995} at $\alpha = 0.1$. Crossing the test with profit ($>0$ or not) gives the
+four types of the proposal (Appendix, Figure~\ref{fig:labels}). Only wallets with at least 30 resolved
+bets get a label.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{overview_setup.png}
+\caption{\textbf{The task (period 1).} (A) Everything before the cutoff is frozen into one graph. A model
+may read the frozen graph, the wallet's own history (existing wallets only) and its first $\kk$ trades
+after the cutoff; it must predict how well the wallet bets afterwards, in markets it has not yet traded.
+(B) Of 863k wallets trading in the label window, 37k get a label, 741 have $z > 2$ and 86 pass the
+multiple-testing correction.}
+\label{fig:setup}
+\end{figure}
+
+\subsection{The first-\texorpdfstring{$\kk$}{k} inductive setting}
+For each $\kk \in \{1, 3, 5, 10, 20, 50\}$ a wallet's observed data are its first $\kk$ fills after the
+cutoff, plus its pre-cutoff history if it has one (Figure~\ref{fig:setup}). Its label uses only bets
+placed strictly after the $\kk$-th fill, in markets that are not among the observed ones. The code
+asserts, for every $\kk$, that the last observed timestamp precedes the first labelled one and that no
+labelled (wallet, market) pair is observed. A wallet is \emph{new} if it has no fill in the graph
+window and \emph{existing} otherwise; the proposal's claim concerns new wallets.
+
+\subsection{The trading graph}
+The graph is built from graph-window fills only and frozen at the cutoff (Figure~\ref{fig:graph}).
+\begin{itemize}
+\item \textbf{Wallet nodes} (633k) carry 25 features of the wallet's own pre-cutoff trading: volume,
+  trade sizes, maker share, average buy price, shares of long-shot ($<0.1$) and sure-shot ($>0.9$)
+  buys, time to market close, counts of markets, counterparties and active days, category mix, and the
+  history-only skill test on markets that closed before the cutoff.
+\item \textbf{Market nodes} (13.3k) carry category, log volume, fills and takers, age, last price,
+  time to expiry, and the outcome if the market closed before the cutoff.
+\item \textbf{Relations}: \emph{counterparty} (wallet--wallet, 13.6M taker--maker pairs, attribute: log trade count);
+  \emph{held a position} (wallet--market, 7.5M, attributes: net direction, log dollars, average price,
+  log hours to close, maker share); \emph{moved first} ($u \to v$ if $v$ took the same side of a market
+  within 60 minutes after $u$, among the 10 entries just before $v$'s, at least twice; 13.3M pairs),
+  the derived edge of the proposal.
+\end{itemize}
+A scored wallet is a \textbf{query node}. Its edges come only from its first $\kk$ fills (and, for
+existing wallets, its frozen edges); it receives messages from the frozen graph and sends none, so no
+post-cutoff information reaches any other node. For new wallets, 63\% of first fills have a counterparty
+in the frozen graph but only 22--39\% are in a market that has a node: most of their first trades are
+in markets created after the cutoff.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  w/.style={circle,draw=black!70,fill=blue!12,minimum size=7mm,inner sep=0pt,font=\scriptsize},
+  m/.style={rectangle,draw=black!70,fill=orange!20,minimum size=6.5mm,inner sep=0pt,font=\scriptsize},
+  q/.style={circle,draw=black,very thick,fill=green!18,minimum size=8mm,inner sep=0pt,font=\scriptsize},
+  cp/.style={black!55,thick},
+  held/.style={orange!80!black,thick},
+  mf/.style={blue!60!black,thick,dashed,-{Stealth[length=2mm]}},
+  qe/.style={green!45!black,very thick,-{Stealth[length=2.2mm]}},
+  lab/.style={font=\scriptsize,align=center}]
+  \draw[rounded corners,fill=black!3,draw=black!30] (-0.6,-2.3) rectangle (6.4,2.1);
+  \node[font=\small\bfseries,anchor=north west] at (-0.5,2.05) {frozen graph: fills before the cutoff};
+  \node[w] (w1) at (0.4,0.9) {$w_1$};
+  \node[w] (w2) at (2.0,1.2) {$w_2$};
+  \node[w] (w3) at (1.2,-0.6) {$w_3$};
+  \node[w] (w4) at (3.2,-0.2) {$w_4$};
+  \node[m] (m1) at (4.9,0.9) {$m_1$};
+  \node[m] (m2) at (4.9,-1.3) {$m_2$};
+  \draw[cp] (w1) -- (w2); \draw[cp] (w1) -- (w3); \draw[cp] (w2) -- (w4); \draw[cp] (w3) -- (w4);
+  \draw[held] (w2) -- (m1); \draw[held] (w4) -- (m1); \draw[held] (w4) -- (m2); \draw[held] (w3) -- (m2);
+  \draw[mf] (w1) to[bend left=25] (w4);
+  \draw[mf] (w2) to[bend left=15] (w3);
+  \node[q] (q) at (8.6,0.0) {$q$};
+  \node[lab,anchor=west] at (7.3,-1.05) {new wallet (query node)\\first $\kk$ fills only};
+  \draw[qe] (w4) to[bend left=12] node[lab,above,pos=0.62] {traded with} (q);
+  \draw[qe] (m1) to[bend left=10] node[lab,above,pos=0.5] {held} (q);
+  \draw[qe] (w2) to[bend left=28] node[lab,above,pos=0.5] {moved first} (q);
+  \draw[cp] (0.0,-2.75) -- (0.6,-2.75) node[lab,right] {counterparty};
+  \draw[held] (2.3,-2.75) -- (2.9,-2.75) node[lab,right] {held a position};
+  \draw[mf] (4.8,-2.75) -- (5.4,-2.75) node[lab,right] {moved first};
+  \draw[qe] (7.0,-2.75) -- (7.6,-2.75) node[lab,right] {messages into $q$};
+\end{tikzpicture}
+\caption{\textbf{The heterogeneous graph.} Wallets (circles) and markets (squares) with counterparty,
+position and moved-first relations, all from fills before the cutoff. A wallet scored after the cutoff
+joins as a query node through its first $\kk$ fills; messages flow into it and never out, so the frozen
+graph is identical for every scored wallet and every $\kk$.}
+\label{fig:graph}
+\end{figure}
+
+% =====================================================================================================
+\section{Methods}\label{sec:methods}
+
+\subsection{Models}
+The methods form a ladder in which each rung sees strictly more than the one below; a fair claim for
+the graph needs a graph model to beat the rungs that do not use it.
+\begin{itemize}
+\item \textbf{History-only}: the skill test applied to the wallet's observed bets in markets that have
+  already resolved (no training). This is the proposal's statistical baseline.
+\item \textbf{XGBoost, own features}~\cite{xgboost}: the wallet features above, computed on the
+  observed fills as of the $\kk$-th fill, plus an indicator for new wallets (400 trees, depth 5,
+  learning rate 0.05).
+\item \textbf{XGBoost + neighbour averages}: the same plus unweighted means of neighbour features per
+  relation, degrees, and the share of the wallet's counterparties and markets present in the graph.
+\item \textbf{GraphSAGE}~\cite{hamilton2017}: two layers of mean aggregation with edge attributes on
+  the counterparty relation only.
+\item \textbf{Hetero GraphSAGE} (our model): the same layer for every relation (counterparty, moved
+  first in both directions, held and its reverse), summed across relations as in a HeteroConv, with
+  type-specific input projections, layer normalisation and dropout. A message is
+  $\mathrm{ReLU}(W_r[h_u \Vert e_{uv}])$, mean-aggregated and added to a relation-specific linear map of
+  $h_v$. It replaces the HGT~\cite{hu2020} of the proposal with a simpler model that still uses market
+  nodes and edge attributes. Both GNNs are implemented in PyTorch Geometric~\cite{fey2019}.
+\end{itemize}
+The GNNs use a numpy neighbour sampler (fan-out 10 and 5), hidden size 64, AdamW with learning rate
+$3\cdot10^{-3}$, up to 40 epochs with early stopping on the validation fold, and average three neighbour
+samples at inference. Iteration~1 also ran label propagation~\cite{zhu2002} and a spectral embedding with
+logistic regression (our CPU stand-in for node2vec~\cite{grover2016}) on wallets with a history.
+
+\subsection{Targets}
+Iterations 1--3 trained classifiers for ``$z > 2$'' (2\% of labelled wallets; the strict ``skilled
+winner'' class has 86 wallets, too few to learn) and for profitability. From iteration~4 on, every
+model is trained on a continuous \textbf{edge target}. Each wallet's label bets are split into two halves
+by the close week of their market: half~A (even weeks) builds the target, half~B (odd weeks) judges it,
+so no judged outcome enters any training target. With $x = T - \mu_0$ the excess edge and $s$ its null
+standard deviation, we fit the variance function $x_i \sim \mathcal{N}(\mu, \tau^2 + \phi s_i^2)$ on
+half~A and train on the centred score $(x_A - \mu)/\sqrt{\tau^2 + \phi s_A^2}$, with a squared loss for
+XGBoost and a Huber loss for the GNNs. Wallets with fewer than 10 half-A bets are scored but not trained on.
+
+\subsection{Evaluation}
+All methods share one stratified 5-fold split per $\kk$ (test fold $f$, validation fold $f+1$, the rest
+for training; trees train on training and validation folds), so every wallet is scored once and every
+difference between methods is paired. Scores are converted to within-fold percentile ranks and pooled.
+The main metric is the \textbf{weighted correlation} between a wallet's score and its realised excess
+edge on half~B, with inverse-variance weights $1/(\tau^2 + \phi s_B^2)$; we also report the
+top-minus-bottom-decile edge in cents and, for the rare class, AUPRC. Confidence intervals come from
+500 wallet bootstrap draws; ``graph model minus XGBoost'' uses a paired bootstrap on the same wallets.
+Results are reported separately for new and existing wallets.
+
+\paragraph{Pass rule.} Fixed before the runs: a graph model must beat both baselines on new wallets at
+every $\kk \le 10$, with the paired 95\% interval above zero. Iterations 2--3 applied the same rule to
+AUPRC on ``$z>2$''.
+
+% =====================================================================================================
+\section{Results}
+
+\subsection{The binary skill label cannot be learned (iterations 1--3)}\label{sec:z2}
+In period~1, 37,129 wallets have at least 30 resolved bets; 4.2\% have $p < 0.05$, close to the null
+rate, but 17\% of wallets with at least 250 bets do: skill exists but is invisible at 30 bets.
+Iteration~1 (wallets with a pre-cutoff history, random wallet split, 5 seeds) looked promising for the
+graph: GraphSAGE had the best $z>2$ AUPRC (0.146 against 0.116 for history-only and 0.098 for XGBoost),
+but the gain was concentrated in wallets with more than 50 pre-cutoff trades
+(Appendix, Figure~\ref{fig:exp1}). For profitability XGBoost was best (AUROC 0.690), and structure alone
+(spectral embedding, 0.510) carried almost nothing.
+
+Iteration~2 moved to the first-$\kk$ setting, and iteration~3 added 5-fold cross-validation with
+pooled bootstrap intervals because about 70 positives per test fold made single splits too noisy.
+Table~\ref{tab:z2} shows the outcome for new wallets. Every learned model sits barely above the
+1.8--1.9\% base rate at $\kk \le 10$, the graph adds at most about 0.007 AUPRC at $\kk \le 5$ (upper
+confidence bound),
+and, more importantly, \emph{every learned model ranks new wallets backwards}: the rank correlation
+between score and label $z$ is negative up to $\kk = 20$ (full curves in Figure~\ref{fig:exp3}). Score
+deciles explain why. From the bottom to the
+top decile of XGBoost scores ($\kk = 10$), $P(z > 2)$ rises from 0.5\% to 3.5\%, but mean $z$ falls from
+0.20 to $-0.31$ and $P(z < -2)$ rises from 3.3\% to 11\%: the classifier finds wallets whose results are
+\emph{dispersed}, in both directions, because those cross the threshold most often.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Iteration 3, new wallets, period 1}: pooled out-of-fold metrics for the ``$z>2$'' target
+(5-fold CV; $n$ = 19.0k wallets at $\kk = 1$). Left: AUPRC. Right: Spearman correlation of the score with
+the label $z$; negative means higher scores go with worse wallets.}
+\label{tab:z2}
+\begin{tabular}{lcccccccc}
+\toprule
+& \multicolumn{4}{c}{AUPRC for $z > 2$} & \multicolumn{4}{c}{Spearman(score, $z$)}\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+$\kk$ & 1 & 3 & 5 & 10 & 1 & 3 & 5 & 10\\
+\midrule
+base rate & .018 & .019 & .018 & .019 & & & &\\
+history-only & .018 & .018 & .019 & .022 & .006 & .030 & .059 & .073\\
+XGBoost, own & .023 & .026 & .028 & .034 & $-$.083 & $-$.117 & $-$.105 & $-$.092\\
+XGBoost + nbr & .024 & .028 & .026 & .032 & $-$.062 & $-$.107 & $-$.090 & $-$.109\\
+GraphSAGE & .024 & .027 & .026 & .031 & $-$.097 & $-$.118 & $-$.139 & $-$.122\\
+hetero GraphSAGE & .025 & .026 & .028 & .033 & $-$.069 & $-$.114 & $-$.114 & $-$.108\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What the label measures (iteration 4)}\label{sec:label}
+If the threshold is the problem, is there a stable quantity behind $z$ at all? We split each wallet's
+label bets into two halves in four ways (random markets, random events, alternating close weeks,
+earlier against later) and measured how much edge variance the halves share across wallets. All four
+splits give the same answer, so the shared part is a property of the wallet, not of sibling markets or
+weeks that happen to land together (Appendix, Figure~\ref{fig:diag}B). The half-to-half correlation is 0.25 for new wallets at $\kk=1$ in
+period~1 and 0.45 in period~2, where wallets have more than twice as many label bets; it rises to 0.47
+and 0.56 at $\kk = 50$.
+
+The persistence is one-sided (Figure~\ref{fig:results}A). Sorting new wallets by the earlier half of
+their bets, the worst tenth keeps losing on the later half ($-7.6$ cents per bet in period~1, $-15.0$ in
+period~2), while the best tenth ends up about even ($-0.2$ and $-0.3$ cents). A small group of repeat
+winners exists (the top decile has about three times the base rate of $z > 2$ on the later half), but its
+average later edge is not above zero. The average labelled wallet loses 1.3 cents per bet against the
+calibrated price, and the left tail of $z$ is four to five times heavier than the right one.
+
+Two smaller observations matter for interpretation. Takers lose only 0.23 cents per fill to makers on
+average, so the difference between maker-heavy and taker-heavy wallets is who they are, not the spread.
+And wallets whose first fill buys a near-certain outcome (price $>0.99$, a fifth of new wallets) later earn
+a small, steady premium of about +0.6 cents per bet; we report results with and without such
+``sure-shot'' wallets.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{overview_results.png}
+\caption{\textbf{The three findings, in both periods} (new wallets; period~1 dark/solid/filled, period~2
+light/dashed/open). (A) Later-half edge by decile of earlier-half result, $\kk = 1$: losing repeats,
+winning barely does. (B) Weighted correlation of the score with later edge: the same XGBoost model on
+the same inputs ranks wallets well when trained on the edge and backwards when trained on ``$z>2$''.
+(C) Graph model minus XGBoost on the wallet's own trades, paired 95\% intervals: no gain in period~1,
+a small loss for both GNNs in period~2.}
+\label{fig:results}
+\end{figure}
+
+\subsection{Predicting the edge from the first trades}\label{sec:target}
+We then compared training targets with XGBoost on first-$\kk$ features, each built from half~A and judged
+on half~B of held-out wallets (Table~\ref{tab:targets}). The four continuous targets are statistically
+indistinguishable, and all beat the classifier by a wide margin (paired difference at $\kk = 1$ for new
+wallets: $+0.36$ [0.34, 0.39]). From a \emph{single} trade, XGBoost ranks new wallets with a weighted
+correlation of 0.22 (period~1) and 0.26 (period~2), against 0.01 for the history-only test, which has
+nothing resolved to read yet. The top decile of scores beats the bottom decile by 3.2 cents per bet in
+period~1 and 5.5 cents in period~2. Without sure-shot wallets the correlation drops only to 0.16 and 0.18
+at $\kk = 1$, so the signal is not one trading style.
+
+What the model reads is how a wallet trades (price level, category, size, maker share), and through
+that, who will keep losing. It does not find the informed tail: in period~1, AUPRC for $z > 2$ on half~B
+stays at 0.013--0.038 for new wallets whatever the target.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{Which target to train on} (XGBoost on first-$\kk$ features; weighted correlation with the
+realised edge of half~B of held-out wallets; 95\% interval half-widths 0.01--0.03). P1 / P2: period 1 / 2.}
+\label{tab:targets}
+\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{3}{c}{new wallets} & \multicolumn{3}{c}{existing wallets}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-7}
+target \hfill $\kk$ & 1 & 10 & 50 & 1 & 10 & 50\\
+\midrule
+$z > 2$ classifier (iterations 1--3), P1 & $-$.11 & $-$.13 & .02 & .09 & .08 & .21\\
+\phantom{$z > 2$ classifier (iterations 1--3),} P2 & $-$.10 & $-$.03 & .15 & .09 & .12 & .26\\
+regression on $z$, P1 / P2 & .21 / .24 & .28 / .30 & .30 / .36 & .27 / .38 & .32 / .40 & .39 / .43\\
+regression on edge, weights $1/(\tau^2+\phi s^2)$, P1 / P2 & .22 / .26 & .28 / .32 & .32 / .39 & .28 / .40 & .34 / .42 & .42 / .47\\
+regression on empirical-Bayes edge, P1 / P2 & .21 / .25 & .26 / .32 & .32 / .39 & .27 / .39 & .30 / .42 & .41 / .46\\
+\textbf{regression on centred $z$} (used below), P1 / P2 & \textbf{.22 / .26} & \textbf{.28 / .32} & \textbf{.33 / .39} & \textbf{.28 / .40} & \textbf{.33 / .43} & \textbf{.42 / .47}\\
+history-only (no training), P1 / P2 & .01 / .01 & .07 / .13 & .17 / .25 & .19 / .23 & .23 / .28 & .31 / .34\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Does the graph help?}\label{sec:graph}
+\paragraph{On the edge target (iteration 4).} With a target the models can learn, the graph claim is
+finally tested where it has room to show: XGBoost scores 0.22--0.33 for new wallets, history-only
+0.01--0.17. Table~\ref{tab:graph} and Figure~\ref{fig:results}C show that every graph model lies on top of
+XGBoost. Of twelve paired intervals for new wallets at $\kk \le 10$ in period~1, one is above zero
+(hetero GraphSAGE at $\kk = 5$, $+0.010$ [0.001, 0.019]) and one below (GraphSAGE at $\kk = 1$). For
+existing wallets, whose own pre-cutoff neighbourhood is in the graph, every graph model is within
+$-0.016$ to $+0.012$ of XGBoost. The GNN advantage that iterations 1--3 saw for existing wallets on
+``$z > 2$'' was a gain in right-tail precision only and does not survive the change of target.
+
+\begin{table}[t]
+\centering\small
+\caption{\textbf{The graph on the edge target, new wallets}: weighted correlation with later edge (top) and
+graph model minus XGBoost own with paired 95\% interval (bottom). Period 2 was run for $\kk \le 10$.}
+\label{tab:graph}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccc@{\hskip 12pt}cccc}
+\toprule
+& \multicolumn{4}{c}{period 1 ($n$ = 17.8k at $\kk=1$)} & \multicolumn{4}{c}{period 2 ($n$ = 51.7k at $\kk=1$)}\\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+$\kk$ & 1 & 3 & 5 & 10 & 1 & 3 & 5 & 10\\
+\midrule
+history-only & .009 & .069 & .069 & .070 & .007 & .087 & .106 & .133\\
+XGBoost, own & .216 & .242 & .255 & .283 & .256 & .281 & .296 & .318\\
+XGBoost + nbr & .220 & .239 & .257 & .288 & .256 & .282 & .294 & .317\\
+GraphSAGE & .202 & .239 & .261 & .282 & .244 & .271 & .285 & .304\\
+hetero GraphSAGE & .211 & .248 & .265 & .279 & .247 & .272 & .286 & .304\\
+\midrule
+\multicolumn{9}{l}{\emph{minus XGBoost own}}\\
+XGBoost + nbr & \multicolumn{4}{c}{$-.003$ to $+.005$, all cover 0} & \multicolumn{4}{c}{$-.002$ to $+.001$, all cover 0}\\
+GraphSAGE & $-$.014$^\ast$ & $-$.004 & +.006 & $-$.001 & $-$.013$^\ast$ & $-$.010$^\ast$ & $-$.010$^\ast$ & $-$.015$^\ast$\\
+hetero GraphSAGE & $-$.005 & +.006 & +.010$^\dagger$ & $-$.004 & $-$.009$^\ast$ & $-$.009$^\ast$ & $-$.010$^\ast$ & $-$.015$^\ast$\\
+\bottomrule
+\multicolumn{9}{l}{\footnotesize $^\ast$ interval entirely below 0; $^\dagger$ interval entirely above 0.}
+\end{tabular}
+\end{table}
+
+\paragraph{The graph's best chance (iteration 5).} Two explanations for the null remained, and we tested
+both against the pass rule, written down before the runs.
+\begin{enumerate}[label=(\roman*)]
+\item \emph{Untuned GNNs} (Gate~B). Four further settings: hidden size 128 with batch 2048; fan-out
+  20/10; both with 60 epochs; and learning rate $10^{-3}$ with 80 epochs.
+\item \emph{New wallets barely reach the market graph} (Gate~C). For each market of a wallet's first
+  $\kk$ fills that has no frozen node, we added a private market node built only from fills before that
+  wallet's $\kk$-th fill: the market's features as of that moment and in-edges from its 30 most recent
+  pre-cutoff traders. With these 217k as-of nodes every first fill of a new wallet reaches a market node
+  (before: 29--39\%).
+\end{enumerate}
+Figure~\ref{fig:gates} shows every setting. None passes: 0 of 14 (setting, graph model) combinations
+in period~1, and 0 of 3 in period~2 at default settings, where both GNNs are below XGBoost at every $\kk$.
+Wider, larger or slower GNNs move the hetero model by less than $\pm 0.005$; as-of market nodes move it
+by less than $+0.003$ against its own default run. The hetero model clears zero at $\kk = 5$ in two
+settings, about what chance gives across this many intervals, and never at $\kk \le 3$. The upper
+confidence bounds limit any gain from the graph to about $+0.02$ on a baseline of 0.22--0.28.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{exp5_train_gates.png}
+\caption{\textbf{The pass rule, tested 17 times} (new wallets). Each line is a graph model minus XGBoost on
+the wallet's own trades, paired 95\% interval, on the same wallets; right of zero means the graph helps.
+Rows 1--5: GNN settings in period~1 (Gate~B); row 6: as-of market nodes (Gate~C); row 7: period~2 at
+default settings. A pass needs the interval above zero at all four $\kk$.}
+\label{fig:gates}
+\end{figure}
+
+\paragraph{A second period.} Period~2 (cutoff 1 July 2025) has more than twice the labelled wallets and
+longer label histories, so its intervals are about half as wide. Every result repeats
+(Figure~\ref{fig:results}, Tables~\ref{tab:targets} and~\ref{tab:graph}): the edge is persistent and one-sided,
+the edge target is learnable from one trade while ``$z>2$'' ranks backwards, and the graph does not help.
+With the narrower intervals, the period-1 tie becomes a small but clear loss for both GNNs
+($-0.009$ to $-0.015$), while neighbour averages fed to XGBoost neither help nor hurt.
+
+% =====================================================================================================
+\section{Discussion}\label{sec:discussion}
+
+\paragraph{Why the graph adds nothing.} Three facts in the data point the same way. First, most
+counterparties are market makers (the average neighbour is the maker in 76\% of its fills), so the counterparty
+relation mostly says which liquidity provider filled the order, a choice the trader does not make.
+Second, most first trades of new wallets are in markets created after the cutoff; the as-of market nodes
+fixed this coverage gap and changed nothing, so what the market's crowd looked like when the wallet
+arrived carries no information about the wallet beyond its own trades. Third, what does predict the edge
+is trading style (price level, category, size, sure-shot buying), which is already in the wallet's own
+features. Mean-aggregated neighbourhoods largely average the styles of the neighbours, which add noise
+rather than signal. The one place where the graph helped, existing wallets on the rare ``$z>2$'' class,
+reflected the wallet's own long history rather than its neighbourhood, and disappeared on the
+continuous target.
+
+\paragraph{What this means for the four types.} ``Unskilled loser'' is detectable from the first trade
+and persistent. ``Skilled winner'' persists only for a small group that no first-$\kk$ model finds:
+telling five cents of real edge from luck still needs hundreds of resolved bets, and neither the wallet's
+first trades nor its neighbourhood shortcut that. A practical reading is the reverse of the motivation:
+early trades are useful for flagging likely losers (for example for leaderboard or copy-trading
+warnings), not for spotting informed traders.
+
+\paragraph{Lessons on method.} The decisive step was diagnostic, not architectural: three iterations
+of graph models on a threshold label produced a tight null and a backwards ranking, and only checking
+what the label measured (split halves, persistence, scores against realised edge) turned a puzzling
+result into a learnable target. Fixing the pass rule in advance, pairing every comparison on the same
+wallets and reporting every setting rather than the best one is what makes the graph null credible.
+
+\paragraph{Deviations from the proposal.} The four-type macro-F1 was replaced by the continuous edge
+(the skilled-winner class has 86 wallets). The hetero GraphSAGE replaces HGT; temporal models (TGN,
+DyGFormer) and self-supervised pretraining were dropped once tuned static GNNs tied XGBoost, and
+node2vec was replaced by a spectral embedding. We did not run the Leiden community analysis
+(ARI/NMI against the types), the fee adjustment of profit or the community-level wash-trade filter.
+The second cutoff was analysed as an independent replication rather than as an out-of-time test.
+
+% =====================================================================================================
+\section{Limitations}\label{sec:limits}
+\begin{itemize}
+\item \textbf{Within-period evaluation.} Models are fitted and judged inside one label window. The
+  alternating-week split keeps judged outcomes out of training, and the results repeat in a second
+  period, but a model fitted on period~1 was never scored on period~2.
+\item \textbf{Intervals.} Wallet bootstraps ignore that wallets share markets, so intervals are somewhat
+  too narrow. Our conclusions rest on effects that repeat across $\kk$, settings and periods.
+\item \textbf{Inputs.} Time to close uses a market's realised close time (its scheduled end is not in the
+  data), a mild look-ahead shared by every method. Profit ignores fees. One person may control several
+  wallets, which we cannot link without funding data.
+\item \textbf{Model search.} XGBoost was never tuned; the GNNs got five settings and two architectures.
+  A different family (temporal or attention-based models) could still behave differently, although
+  the upper bounds above leave little room on these inputs.
+\end{itemize}
+
+\section{Conclusion}
+Market resolution provides labels for free, but the label must be chosen with care: a ``better than
+luck'' threshold keeps the noisiest 2\% of wallets and teaches models to find noise. The continuous edge
+behind it is a real, mostly one-sided trait that a simple model reads from a wallet's first trade. On
+that target, a carefully controlled comparison finds no information in the trading graph beyond the
+wallet's own trades, in two periods, five GNN settings and with full market coverage.
+
+\paragraph{Code and data.} The repository contains the full pipeline (numbered scripts \code{01}--\code{18}),
+the library (\code{src/pmgraph}), 45 tests with simulated nulls and planted effects, and every result table
+and figure in this report (\code{outputs/}); all figures here can be redrawn from the committed tables.
+The raw data are public on Hugging Face.
+
+% =====================================================================================================
+\begin{thebibliography}{10}\small
+\bibitem{akey2026} P.~Akey, V.~Gr\'egoire, N.~Harvie, C.~Martineau. Who wins and who loses in prediction
+  markets? Evidence from Polymarket. SSRN working paper, 2026.
+\bibitem{hfdata} \code{vgregoire/polymarket-users}. Hugging Face dataset.
+  \url{https://huggingface.co/datasets/vgregoire/polymarket-users}
+\bibitem{bh1995} Y.~Benjamini, Y.~Hochberg. Controlling the false discovery rate: a practical and powerful
+  approach to multiple testing. \emph{JRSS-B}, 57(1), 1995.
+\bibitem{xgboost} T.~Chen, C.~Guestrin. XGBoost: a scalable tree boosting system. KDD, 2016.
+\bibitem{hamilton2017} W.~Hamilton, R.~Ying, J.~Leskovec. Inductive representation learning on large
+  graphs. NeurIPS, 2017.
+\bibitem{zhu2002} X.~Zhu, Z.~Ghahramani. Learning from labeled and unlabeled data with label propagation.
+  Tech.\ report CMU-CALD-02-107, 2002.
+\bibitem{grover2016} A.~Grover, J.~Leskovec. node2vec: scalable feature learning for networks. KDD, 2016.
+\bibitem{hu2020} Z.~Hu, Y.~Dong, K.~Wang, Y.~Sun. Heterogeneous graph transformer. WWW, 2020.
+\bibitem{fey2019} M.~Fey, J.~E.~Lenssen. Fast graph representation learning with PyTorch Geometric.
+  ICLR Workshop on Representation Learning on Graphs and Manifolds, 2019.
+\end{thebibliography}
+
+% =====================================================================================================
+\clearpage
+\appendix
+\section{Supplementary figures}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{labels_train.png}
+\caption{\textbf{Labels, period 1.} Left: the favourite--longshot calibration, fitted on markets that closed
+before the cutoff with every market weighted equally. Right: every labelled wallet by skill score $z$
+and profit; colours are the four types of the proposal. Skilled winners are 86 wallets (0.23\%).}
+\label{fig:labels}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{exp1_train_detection.png}
+\caption{\textbf{Iteration 1}, wallets with a pre-cutoff history, by pre-cutoff activity (5 seeds,
+mean $\pm$ sd). Left: AUPRC for $z > 2$; GraphSAGE leads only for wallets with more than 50 trades.
+Right: AUROC for profitability; XGBoost leads.}
+\label{fig:exp1}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{exp3_train_detection.png}
+\caption{\textbf{Iteration 3}, the ``$z > 2$'' target in 5-fold CV with pooled 95\% bootstrap intervals,
+over $\kk$. Columns: AUPRC, precision at 100, Spearman with label $z$, and the same within label bet-count
+buckets. For new wallets (top) every learned model is below zero on the Spearman columns until
+$\kk = 50$.}
+\label{fig:exp3}
+\end{figure}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{exp4_train_label_diag.png}
+\caption{\textbf{Iteration 4, label diagnostics} (period 1). (A) Taker edge per fill by buy price. (B) Edge
+covariance shared by two halves of each wallet's label bets under four splits. (C) Later-half edge by
+decile of earlier-half $z$, new and existing wallets. (D) Scores of models trained on ``$z>2$'' against
+realised edge: top minus bottom decile, new wallets.}
+\label{fig:diag}
+\end{figure}
+
+\section{Reproducibility}
+\begin{itemize}
+\item \textbf{Environment.} Python 3.10--3.12; \code{pip install -e ".[dev]"}; \code{python -m pytest -q tests}.
+\item \textbf{Without data.} \code{python scripts/18\_overview\_figures.py} and
+  \code{python scripts/16\_gate\_report.py train} redraw Figures~\ref{fig:setup}, \ref{fig:results} and
+  \ref{fig:gates} from \code{outputs/tables/}; \code{scripts/17\_server\_tables.py} rebuilds the period-2
+  tables from the committed server logs.
+\item \textbf{Full period 1.} \code{bash run\_mvp.sh train}: a 3\,GB download, about 10 minutes for data
+  preparation and graph construction on a laptop, and about 2 hours for the GNN runs on CPU. Iteration~5
+  settings: \code{run\_server.sh grid} and \code{asof}.
+\item \textbf{Period 2.} \code{bash run\_server.sh data prep diag edge} on a GPU server (one job per GPU);
+  we used 8 $\times$ RTX 4090.
+\item \textbf{Settings.} Windows, label thresholds, graph construction, GNN hyperparameters and seeds are
+  in \code{configs/mvp.yaml}. The lab notebook \code{NOTES.md} records every run with its numbers.
+\end{itemize}
+
+\end{document}

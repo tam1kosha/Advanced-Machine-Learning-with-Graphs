@@ -1,4 +1,4 @@
-# MVP experiment config (proposal §5).
+# Experiment configuration (windows, labels, graph, GNN, evaluation).
 # All dates are UTC, half-open intervals [start, end).
 data:
   hf_repo: vgregoire/polymarket-users
@@ -7,11 +7,11 @@ data:
   processed_dir: data/processed
 
 splits:
-  train:                      # cutoff 1: fit models here
+  train:                      # period 1: the main analysis (cutoff 1 Jan 2025)
     graph_start: "2024-07-01"
     cutoff:      "2025-01-01"
     label_end:   "2025-07-01"
-  test:                       # cutoff 2: out-of-time evaluation
+  test:                       # period 2: replication on the GPU server (cutoff 1 Jul 2025)
     graph_start: "2025-01-01"
     cutoff:      "2025-07-01"
     label_end:   "2026-01-01"
@@ -53,7 +53,6 @@ gnn:                          # sampled (Hetero)GraphSAGE for the first-k experi
   lr: 0.003
   eval_reps: 3                # neighbour samples averaged at inference
   threads: 2
-  gpu_scale: false            # true: larger fan-out / hidden / epochs (set them above) on a GPU box
 
 eval:
   seeds: [0, 1, 2, 3, 4]

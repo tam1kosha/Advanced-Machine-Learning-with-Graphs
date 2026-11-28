@@ -9,3 +9,9 @@ outputs/*.log
 *.tgz
 outputs/logs/
 src/pmgraph.egg-info/
+report/*.aux
+report/*.log
+report/*.out
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz

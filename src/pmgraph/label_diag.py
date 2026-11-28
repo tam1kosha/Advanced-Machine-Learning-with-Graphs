@@ -56,6 +56,26 @@ def variance_function(x, s, tau2: float | None = None, phi: float | None = None)
     return dict(mu=float(mu), tau2=float(t), phi=float(f), nll=float(nll), n=len(x))
 
 
+
+def centered_edge_target(H: pd.DataFrame, fit_idx=None) -> np.ndarray:
+    """Training target of iterations 4-5: centred z of half A, (x - mu) / sqrt(tau2 + phi s^2).
+
+    H has one row per wallet with half-A columns n0 (bets), x0 (excess edge) and s0 (null sd); wallets
+    with < 10 half-A bets get NaN (not trained on). The variance function is fitted on every eligible
+    wallet, or only on the rows `fit_idx` when given."""
+    ok = (H["n0"] >= 10).to_numpy()
+    x, s = H["x0"].to_numpy(), H["s0"].to_numpy()
+    if not (np.isfinite(x[ok]).all() and np.isfinite(s[ok]).all() and (s[ok] > 0).all()):
+        raise ValueError("half-A labels contain invalid edge/noise values")
+    fit = ok.copy()
+    if fit_idx is not None:
+        fit[:] = False
+        fit[fit_idx] = ok[fit_idx]
+    if fit.sum() < 2:
+        raise ValueError("not enough half-A labels for target normalization")
+    v = variance_function(x[fit], s[fit])
+    return np.where(ok, (x - v["mu"]) / np.sqrt(v["tau2"] + v["phi"] * s ** 2), np.nan)[:, None]
+
 # ---------------------------------------------------------------- split halves
 def assign_halves(b: pd.DataFrame, scheme: str, seed: int = 0) -> np.ndarray:
     """0/1 half of every bet (rows of a labels.bets_from_sides frame; week/time need `close_time`).

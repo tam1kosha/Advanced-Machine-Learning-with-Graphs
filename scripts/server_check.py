@@ -113,7 +113,7 @@ def main() -> None:
         raise ValueError("PMGRAPH_TAG must contain only letters, numbers, underscores and hyphens")
     hp = {**cfg["gnn"], **json.loads(os.environ.get("PMGRAPH_GNN", "{}"))}
     allowed = {"hidden", "fanout", "batch", "eval_batch", "epochs", "patience", "lr", "eval_reps",
-               "threads", "dropout", "device", "gpu_scale", "weight_decay", "grad_clip", "asof_markets"}
+               "threads", "dropout", "device", "weight_decay", "grad_clip", "asof_markets"}
     if set(hp) - allowed:
         raise ValueError(f"unknown GNN settings: {set(hp) - allowed}")
     if len(hp["fanout"]) != 2 or any(int(v) <= 0 for v in [*hp["fanout"], hp["hidden"], hp["batch"],
@@ -135,8 +135,8 @@ def main() -> None:
                 sp = cfg["splits"][split]
                 trade_files(raw, sp["graph_start"], sp["label_end"])
             needed = [raw / n for n in ["predictions.parquet", "markets.parquet"]]
-        if stage in ("diag", "edge", "grid", "asof", "oot") and "prep" not in seen:
-            check_splits = ["train", "test"] if stage == "oot" else (["train"] if stage == "grid" else splits)
+        if stage in ("diag", "edge", "grid", "asof") and "prep" not in seen:
+            check_splits = ["train"] if stage == "grid" else splits
             suffixes = ["fk_pop.parquet", "fk_feat.parquet"]
             if stage == "diag":
                 suffixes += ["features.parquet", "calibration.parquet"]
