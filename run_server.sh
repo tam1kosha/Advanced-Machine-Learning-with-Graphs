@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# See docs/SERVER.md. Independent jobs, one per allocated GPU (not distributed training).
+# GPU-server stages for the jobs too heavy for a laptop (README, "Reproduce"). One independent job per
+# allocated GPU (not distributed training). `check` and `smoke` test the environment without trade data.
 set -euo pipefail
 cd "$(dirname "$0")"
 PYTHON=${PYTHON:-python}
@@ -15,15 +16,15 @@ export PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-2}
 export OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-2}
 STAGES=("$@")
-if [ "${#STAGES[@]}" -eq 0 ]; then STAGES=(data prep diag edge oot); fi
+if [ "${#STAGES[@]}" -eq 0 ]; then STAGES=(data prep diag edge); fi
 if [ "${1:-}" = "--help" ]; then
-  echo 'Usage: bash run_server.sh [check|smoke|data|prep|diag|edge|oot|grid|asof ...]'
+  echo 'Usage: bash run_server.sh [check|smoke|data|prep|diag|edge|grid|asof ...]'
   echo 'Settings: PYTHON, CUDA_VISIBLE_DEVICES, NGPU, KS (space-separated), SPLITS, METHODS, PMGRAPH_TAG, PMGRAPH_GNN'
   echo 'PMGRAPH_RESUME=1 skips matching completed methods; PMGRAPH_ALLOW_CPU=1 enables CPU debugging.'
   exit 0
 fi
 for stage in "${STAGES[@]}"; do
-  case "$stage" in check|smoke|data|prep|diag|edge|oot|grid|asof) ;; *) echo "Unknown stage: $stage" >&2; exit 2 ;; esac
+  case "$stage" in check|smoke|data|prep|diag|edge|grid|asof) ;; *) echo "Unknown stage: $stage" >&2; exit 2 ;; esac
 done
 "$PYTHON" scripts/server_check.py --stages "${STAGES[@]}"
 mkdir -p outputs/logs
@@ -96,8 +97,6 @@ for stage in "${STAGES[@]}"; do
       for S in $SPLITS; do
         "$PYTHON" scripts/14_graph_on_edge.py "$S" 500 "$PMGRAPH_TAG" > "outputs/logs/14_${S}_${PMGRAPH_TAG}.log" 2>&1
       done ;;
-    oot)
-      "$PYTHON" scripts/15_out_of_time.py train test "${KS// /,}" > outputs/logs/15_train_to_test.log 2>&1 ;;
     grid)
       while read -r tag json; do for k in $KS; do
         job "outputs/logs/09_edge_${PMGRAPH_TAG}_${tag}_k$k.log" env "PMGRAPH_TAG=${PMGRAPH_TAG}_$tag" "PMGRAPH_GNN=$json" \
@@ -111,9 +110,9 @@ GRID
       for tag in wide fan widefan slow; do
         "$PYTHON" scripts/14_graph_on_edge.py train 500 "${PMGRAPH_TAG}_$tag" > "outputs/logs/14_train_${PMGRAPH_TAG}_$tag.log" 2>&1
       done ;;
-    asof)  # Gate C (iteration 5): 17 builds as-of market nodes, then 09 cv edge with them; Gate C needs KS="1 3 5 10"
+    asof)  # Gate C (iteration 5): 15 builds as-of market nodes, then 09 cv edge with them; Gate C needs KS="1 3 5 10"
       for S in $SPLITS; do
-        "$PYTHON" scripts/17_asof_markets.py "$S" "${KS// /,}" 30 > "outputs/logs/17_$S.log" 2>&1
+        "$PYTHON" scripts/15_asof_markets.py "$S" "${KS// /,}" 30 > "outputs/logs/15_$S.log" 2>&1
       done
       for S in $SPLITS; do for k in $KS; do
         job "outputs/logs/09_edge_${PMGRAPH_TAG}_asof_${S}_k$k.log" env "PMGRAPH_TAG=${PMGRAPH_TAG}_asof" \

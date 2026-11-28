@@ -163,6 +163,6 @@ buy_price 0.9-1.0 maker  12376580     127566   0.748 0.147  1.193
 50 existing       edge_only -3.499  6.452 1.000  -21473.317    -3.939  -1.074 2.747
 50 existing dependence_only -0.572  0.000 8.390  -20505.555    -3.939  -1.074 2.747
 [ 1207s] D skipped: no exp3 predictions (run 09 in cv mode)
-/home/cooperlin/projects/Advanced-Machine-Learning-with-Graphs/scripts/12_label_diagnostics.py:248: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
+scripts/12_label_diagnostics.py:248: UserWarning: No artists with labels found to put in legend.  Note that artists whose label start with an underscore are ignored when legend() is called with no argument.
   a.legend(fontsize=8)
 [ 1208s] done

@@ -7,8 +7,8 @@ import pandas as pd
 from sklearn.metrics import average_precision_score
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from pmgraph.label_diag import (assign_halves, blind_score, boot_edge, half_table, persistence, split_half,  # noqa: E402
-                                variance_function)
+from pmgraph.label_diag import (assign_halves, blind_score, boot_edge, centered_edge_target, half_table,  # noqa: E402
+                                persistence, split_half, variance_function)
 
 
 def _bets(n_wallets, weeks, per_week, seed, tau=0.0, week_dep=0.0):
@@ -104,3 +104,14 @@ def test_edge_metrics_random_and_informative_scores():
     assert (lo[:4] < 0).all() and (hi[:4] > 0).all(), (lo, hi)        # CIs cover 0 for a random score
     est, lo, hi = out["informed"]
     assert (lo[:4] > 0).all() and est[2] > 0.02, (est, lo)            # top decile beats the bottom one
+
+
+def test_centered_target_fits_only_the_given_rows_and_skips_thin_halves():
+    rng = np.random.default_rng(2)
+    H = pd.DataFrame(dict(n0=20, x0=rng.normal(size=120), s0=rng.uniform(.05, .1, 120)))
+    H.loc[0, "n0"] = 5
+    fit = np.arange(80)
+    a = centered_edge_target(H, fit)
+    assert np.isnan(a[0, 0]) and np.isfinite(a[1:, 0]).all()
+    H.loc[80:, "x0"] += 1000                     # rows outside the fit set do not move the scaling
+    np.testing.assert_array_equal(a[fit], centered_edge_target(H, fit)[fit])

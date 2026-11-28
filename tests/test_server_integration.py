@@ -8,6 +8,7 @@ import sys
 
 import numpy as np
 import pandas as pd
+import pytest
 import torch
 from torch_geometric.data import HeteroData
 import yaml
@@ -55,8 +56,9 @@ def prepared_graph(tmp_path, missing_market=False):
     return p, env, nq
 
 
-def test_training_entrypoint_checkpoints_resume_and_complete_report(tmp_path):
-    p, env, nq = prepared_graph(tmp_path)
+@pytest.mark.parametrize("missing_market", [False, True])
+def test_training_entrypoint_checkpoints_resume_and_complete_report(tmp_path, missing_market):
+    p, env, nq = prepared_graph(tmp_path, missing_market)
     command = [sys.executable, "scripts/09_first_k_experiments.py", "train", "hist,sage,hgnn", "1", "cv", "edge"]
     result = subprocess.run(command, cwd=tmp_path, env=env, text=True, capture_output=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr

@@ -7,7 +7,6 @@ Methods: history-only test, XGBoost (own), XGBoost (own + 1-hop neighbour aggreg
 spectral embedding + LR, label propagation, GraphSAGE.
 Results are also broken down by pre-cutoff activity (number of fills before the cutoff).
 """
-import json
 import sys
 import time
 from pathlib import Path

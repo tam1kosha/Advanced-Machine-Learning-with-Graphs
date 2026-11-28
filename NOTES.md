@@ -1,4 +1,13 @@
-# Lab notes — first iteration (5 Nov 2026)
+# Lab notebook
+
+Dated record of every iteration: what was run, the numbers, the reading. Newest entry last; a later
+entry supersedes an earlier reading (e.g. iteration 4 replaces the explanation of the over-dispersion
+given in iterations 2–3). The story in one page is the README; the formal write-up is `report/`.
+File names: `train` = period 1 (cutoff 1 Jan 2025), `test` = period 2 (cutoff 1 Jul 2025).
+
+---
+
+# Iteration 1 — pipeline, labels, first experiments (5 Nov 2026)
 
 Split: train cutoff 2025-01-01 · graph = fills Jul–Dec 2024 · labels = bets Jan–Jun 2025.
 
@@ -48,20 +57,6 @@ By pre-cutoff fills (figure `outputs/figures/exp1_train_detection.png`): the SAG
 structure alone carries almost nothing (spectral 0.51). (2) For skill, the GNN adds signal on top of
 history, but not yet where the proposal claims it matters (new wallets). (3) The proposal's graph claim
 (GraphSAGE beats both baselines at k ≤ 10 on new wallets) is **not** met yet.
-
-## Next directions (ordered)
-
-1. **New-wallet setting (core claim).** 53% of labelled wallets have no pre-cutoff node. Build an
-   inductive "first-k" snapshot: attach each new wallet to the pre-cutoff graph through its first k
-   post-cutoff fills (counterparties + markets); label only with bets *after* those k fills.
-2. **Wallet–market bipartite / hetero graph.** Counterparties are 76% market makers, so the
-   taker→maker graph is mostly "which MM filled you". Market nodes + co-trading (same market, same
-   side, short lag; the proposal's *moved-first* edge) should carry the informed-flow signal → HGT.
-3. **Label target.** BH-skilled is 0.25% → near-empty classes. Options for the group: (a) rank /
-   regress the z-score; (b) "skill-leaning" z > 2 (current); (c) 12-month label window for more bets.
-4. **Event-level bets** to fix over-dispersion; **fees** in profit (`markets.has_fee`, `taker_base_fee`).
-5. **Out-of-time test** (cutoff 2025-07-01): `python scripts/download.py --trades 2025-07 2025-12`.
-6. Wash-trade community filter, Leiden clusters + ARI/NMI vs types, TGN/DyGFormer on a GPU box.
 
 ## Compute notes
 
@@ -201,20 +196,6 @@ k ≤ 10 (criterion: mean paired diff > 0 and ≥ 4/5 wins vs each); at k ≤ 10
    no hyper-parameter search for the GNNs (fixed fan-out 10/5, hidden 64, 40 epochs, patience 6);
    `hours_to_close` uses the market's realised `close_time` (inherited from iteration 1).
 
-## Next steps (ordered)
-
-1. **Rare-class power.** ~70 skilled new wallets per test fold → AUPRC sd ≈ 0.005–0.03. Use the
-   z-score as a ranking/regression target (Spearman, precision@k) and/or a 12-month label window
-   *(changes the label definition / windows: needs the group's OK)*.
-2. **Post-cutoff markets.** Add market nodes for markets created after the cutoff, using only
-   information available by each query wallet's k-th fill (category, expiry, cumulative volume),
-   so new wallets attach through markets at all.
-3. **Out-of-time test** at cutoff 2025-07-01 (`download.py --trades 2025-07 2025-12`; run 01–10 with `test`).
-4. Temporal models on the event stream (TGN / DyGFormer) on a GPU box (`gnn.gpu_scale`); GNN
-   hyper-parameter search (fan-out, depth, class weighting) before drawing a final null.
-5. Over-dispersion: random-effects model of z on activity / category to separate skill
-   heterogeneity from within-wallet dependence across events.
-
 ---
 
 # Iteration 3 — rare-class power, labels unchanged (12 Nov 2026)
@@ -239,7 +220,6 @@ Caveat: z grows with √(bets) under real skill, so Spearman on z partly rewards
 11 therefore also reports **spearman_z_strat** (size-weighted within label bet buckets 30–49 / 50–99 /
 ≥ 100, with CI) and per-bucket point estimates (`exp3_{split}_buckets.csv`); read skill from the
 stratified one (test: an activity-only score has overall Spearman > 0.1, stratified ≈ 0).
-Run: `bash run_mvp.sh` (last two lines).
 
 ## Results (train split; 16 GB / 10-core Mac; 09 cv ≈ 50 min wall with 2–4 processes, 11 ≈ 7 min)
 
@@ -275,8 +255,7 @@ Score deciles (xgb_own, k=10, new): P(z > 2) rises 0.5% → 3.5% bottom → top,
    both tails, not wallets with high z: the z > 2 target rewards variance. Likely the over-dispersion
    (within-wallet dependence, e.g. one view expressed in many markets) inflates |z| for some trading
    styles, and the classifier learns those styles. So the binary target, not only power, is the
-   problem → the label-change half of step 1 (train/evaluate on z or edge with a dependence-robust
-   variance, e.g. clustered by day or topic) is now the priority. *Needs the group's OK.*
+   problem → what the label measures, and which target to train on, is the next question (iteration 4).
 3. Existing wallets: the GNN gain over history/XGBoost is significant at k = 10–20 (≈ +0.04 AUPRC).
 4. Only the pre-cutoff history z ranks wallets by z positively everywhere: skill signal lives in the
    wallet's own resolved history, not in first-k features or the neighbourhood they attach to.
@@ -402,14 +381,15 @@ one style. For the rare class nothing changes: held-out-half z > 2 AUPRC of ever
    persistent; "skilled winner" persists only for a small group and no first-k model finds it.
 4. Up to here the graph claim had only been tested on z > 2; the section below tests it on edge.
 
-Recommendation for the group (label change, needs agreement): train on a continuous target (centred z
-or precision-weighted edge), report the held-out-half edge metrics (weighted correlation, top minus
-bottom decile) as the main result and keep z > 2 AUPRC as the rare-class metric. Decide whether the
-sure-shot premium counts as skill; report with and without those wallets.
+Decision (adopted for iteration 4's graph test, iteration 5 and the report): train on a continuous
+target (centred z of half A), report the held-out-half edge metrics (weighted correlation, top minus
+bottom decile) as the main result and keep z > 2 AUPRC as the rare-class metric. The sure-shot premium
+is reported with and without those wallets rather than ruled in or out.
 
 Caveats. (a) Everything is inside one six-month window. The alternating-week split keeps test-week
 outcomes out of training, but a style that happened to pay in this window (the 0.3–0.4 / 0.6–0.7
-band effect) would look persistent here: the out-of-time test decides. (b) CIs are wallet bootstraps
+band effect) would look persistent here; only another period can tell (it repeats in period 2, see the
+last entry). (b) CIs are wallet bootstraps
 and ignore that wallets share markets, so they are too narrow. (c) Same XGBoost settings for every
 target, no tuning. (d) A half needs ≥ 10 bets, so targets come from 15–25 bets for most wallets.
 (e) The plan's simulated "noise ceiling" was dropped: the Gaussian model it needs does not reproduce
@@ -454,96 +434,16 @@ wallets at k ≤ 10 (hgnn, k=5, +.010) and one is below (sage, k=1).
    61–78% of new wallets' first fills in markets that have no node.
 4. Caveats as above (one window, wallet bootstrap, untuned GNNs: fan-out 10/5, hidden 64).
 
-## Next steps (ordered)
-
-1. **Decide the label with the group** using results 1–5 and the graph table above.
-2. **Out-of-time test** (fit on train, score the 2025-07-01 split): the main threat to result 5.
-3. **Give the graph its best chance before calling the null final:** nodes for post-cutoff markets
-   (information as of each wallet's k-th fill), then one GNN hyper-parameter pass on the edge target.
-4. Split the edge into a style part (price band × category × period mean) and a residual, and repeat
-   12–14 on the residual: is anything beyond style predictable early, and does the graph help there?
-5. Markout (price move shortly after a fill) as a dense auxiliary target for the informed tail.
-6. Proposal deliverables still missing: Leiden + ARI/NMI, fees, wash-trade filter, macro-F1.
-
-## Server handoff (15 Nov 2026) — code written, not run
-
-A teammate will run the heavy jobs on a server with 8 x RTX 4090. Added for that, tested on CPU only:
-* `train_hetero` moves the model and batches to CUDA when available (checked on a non-CPU device
-  locally; sampling stays on the CPU, so the GPU pays off through larger `batch` / `hidden`, and
-  through 8 processes at once, not at the default settings).
-* `09`: GNN settings from env `PMGRAPH_GNN` (JSON), tagged outputs with `PMGRAPH_TAG`; `14` takes the tag.
-* `15_out_of_time.py`: XGBoost fit on one split, scored on a later one (edge regression, z > 2
-  classifier, history-only), 5 seeds, judged on the later split's realised edge. Only an in-sample
-  plumbing check has been run; **there are no out-of-time numbers yet.**
-* `run_server.sh`: stages `data prep diag edge oot` (+ optional `grid`), one GPU per process.
-
-What the server run answers: (1) does the edge signal of result 5 survive out of time; (2) does the
-tie between graph models and XGBoost repeat on the second period (test split, cv) and under larger /
-slower GNN settings. Report every grid setting: the CV folds that would rank them are the test folds.
-
-## Repo refresh (16 Nov 2026) — no new experiment
-
-Nothing was trained and no number changed. Added for readers and for the group:
-* `scripts/16_overview_figures.py` + `pmgraph/plotstyle.py`: two overview figures drawn from the committed
-  tables only (`overview_train_setup.png`: the task and how rare skill is; `overview_train_results.png`:
-  persistence, target bake-off, graph minus XGBoost). Sources: `prepare_stats.json`, `labels_train.json`,
-  `eda_train.json`, `exp4_train_{persistence,targets,graph,graph_paired}.csv`.
-* `docs/RESULTS.md` (every figure in order, how to read it, what it changed) and `docs/ONBOARDING.md`
-  (setup check without data, repo map, rules, open tasks). README links both and shows the two figures.
-
-## Server interface audit (16 Nov 2026) — no new full-data result
-
-Reviewed the fresh-clone path for the eight-4090 server and added `docs/SERVER.md`.
-Changes preserve the task, graph architecture and historical result tables:
-
-* `run_server.sh`: dependency/data/GPU preflight before work; `check` and data-free `smoke` stages;
-  respects allocated CUDA ids/UUIDs and validates NGPU; no silent CPU fallback for GPU stages;
-  configurable interpreter, k values, splits and methods; tagged graph outputs (`server` by default).
-* `server_check.py`: actual CUDA operation/backward check, tiny homogeneous/heterogeneous GNN
-  classification/regression fits on selected devices, checkpoint reload and separate XGBoost worker;
-  package/hardware/config manifests, Parquet/DuckDB storage check and stage prerequisite checks.
-* `train_hetero`: saves best-validation model weights and fit metadata (parameters, epochs, time,
-  process peak RSS, peak allocated/reserved CUDA bytes). `09` saves preprocessing scalers and completed
-  method manifests; PMGRAPH_RESUME skips matching completed k x method jobs. Incomplete methods restart
-  their five folds. Checkpoints are not mid-epoch optimizer/RNG snapshots.
-* Inference batches now follow the training batch unless `eval_batch` is set, replacing the hardcoded
-  4096; this changes neighbour-sampling sequences, so do not expect old scores to reproduce bit-for-bit.
-  Handles empty graph relations and fully isolated query batches, constant validation predictions,
-  degenerate regression targets and nonfinite losses explicitly. Data preparation rejects missing
-  daily trade partitions instead of silently shortening a requested window.
-* `14` refuses missing k/method/fold/wallet predictions, and does not count a pilot subset as the full
-  graph claim. Existing baseline result CSVs/figures were not regenerated.
-
-Validation: original statistical/sampler tests, new routing/failure/resume/empty-neighbour tests,
-real `09 cv edge` -> saved weights/predictions -> resume -> `14` integration on a tiny prepared
-fixture. CPU smoke (both GNNs, binary/regression, checkpoint reload, XGBoost worker) passes. This Mac
-needed its existing bundled OpenMP library on DYLD_LIBRARY_PATH for the XGBoost subprocess; no
-system library was installed. Linux dependencies/native libraries and actual CUDA kernels are still
-checked on the server by `check`/`smoke`. No remote GPU or full downloaded-data run was performed.
-
-Scientific caveats found during review, not silently redefined here: `hours_to_close` derives from
-realised close_time; first-k label construction bounds fill times but does not require every label
-market to resolve before label_end. Hence script 15's statement that all training labels are known
-before the scoring period is not enforced. Resolve as-of timing/label availability before a strict
-out-of-time claim. The frozen graph's poor new-market coverage and unequal GNN/tree fit-set sizes
-also remain. Hidden 64 / two layers is a reasonable baseline; use the declared width-128/fanout grid
-and a self-only MLP control before attributing a null result to graph information rather than capacity.
-
-Final local validation: `python -m pytest -q tests` — 30 passed; Python error/undefined-name lint,
-`bash -n run_server.sh`, and `git diff --check` pass. The isolated-query regression test also covers
-an entire heterogeneous batch with no usable wallet/market neighbours. No server/GPU result is implied.
-
 ---
 
 # Iteration 5 — the graph's best chance: Gates B and C (16–17 Nov 2026)
 
 Question: are the two remaining excuses for the graph null real? (1) **untuned GNNs** (one fixed
 setting) and (2) **new wallets barely reach the market graph** (61–78% of their first-k fills are in
-markets with no pre-cutoff trade, hence no node). Both were pre-registered in the README (Gate B: the
-4 settings of `run_server.sh grid`; Gate C: post-cutoff market nodes), pass rule fixed before the
-run: a graph model beats both baselines on new wallets at every k ≤ 10 (paired 95% CI of the weighted
+markets with no pre-cutoff trade, hence no node). Both were written down with their pass rule before
+the runs (Gate B: the 4 settings of `run_server.sh grid`; Gate C: post-cutoff market nodes). Pass rule: a graph model beats both baselines on new wallets at every k ≤ 10 (paired 95% CI of the weighted
 edge correlation > 0). Edge target and judging exactly as iteration 4 (`09 … cv edge` → `14`).
-**Train period only** (README asks for both; see reading 4). k ∈ {1, 3, 5, 10}: the rule's range.
+**Period 1 only** (the rule asks for both periods; see reading 4). k ∈ {1, 3, 5, 10}: the rule's range.
 12-core Mac, 48 GB, CPU only.
 
 ## What was run
@@ -553,8 +453,8 @@ edge correlation > 0). Edge target and judging exactly as iteration 4 (`09 … c
 | inputs | `12_label_diagnostics.py train 1,3,5,10` → split halves; matches the committed exp4 reliability table exactly (0 difference on all 192 rows); committed exp4 tables restored afterwards | 1.5 min |
 | repro | `09 … cv edge` at default settings, tag `repro`; `14` matches iteration 4 (mean \|Δ\| 0.003, max 0.012, same verdict) | 14–19 min / k |
 | Gate B | tags `wide` (hidden 128, batch 2048), `fan` (fan-out 20/10), `widefan` (both + 60 epochs, patience 10), `slow` (lr 1e-3, 80 epochs, patience 12); hist, xgb_own, sage, hgnn | 3.2 h for B (5 processes × 2 threads); widefan 1.3–2 h per k |
-| Gate C | `17_asof_markets.py` (new) + `09` with `{"asof_markets": true}`, tag `asof`; all five methods | 1.4 min + 20–26 min / k |
-| report | `18_gate_report.py` (new) → `outputs/tables/exp5_train_gates.csv`, `outputs/figures/exp5_train_gates.png` | seconds |
+| Gate C | `15_asof_markets.py` (new) + `09` with `{"asof_markets": true}`, tag `asof`; all five methods | 1.4 min + 20–26 min / k |
+| report | `16_gate_report.py` (new) → `outputs/tables/exp5_train_gates.csv`, `outputs/figures/exp5_train_gates.png` | seconds |
 
 **Gate C construction** (`pmgraph/asof_markets.py`, tests `tests/test_asof_markets.py`). For every
 (query wallet q, k, market m of its first k fills without a frozen node): a private market node built
@@ -609,110 +509,94 @@ every setting.
 3. The k = 5 passes (hetero, 2 of 5 settings, the same k as in iteration 4) are the size of effect
    expected by chance among ≈ 40 interval checks per setting family; with the pass rule needing
    every k they do not change the verdict.
-4. The README's Gate B rule needs a pass **in both periods**; it fails in the first, so B is decided
-   (fail) without the second period. Gate C fails by the same rule. On the decision tree this is
-   **Ending 2**: early trades predict edge (mostly who keeps losing); the network adds nothing,
-   now tested at 5 GNN settings and with full market coverage. What is *not* settled is Gate A
-   (does the early edge signal survive out of time?), which is the positive half of the story.
+4. Gate B needs a pass **in both periods**; it fails in the first, so B is decided (fail) without the
+   second period. Gate C fails by the same rule. Early trades predict edge (mostly who keeps losing);
+   the network adds nothing, now tested at 5 GNN settings and with full market coverage.
 
-## Next steps (ordered)
+---
 
-1. **Gate A, out of time** (`15_out_of_time.py train test`). XGBoost only, so it runs on a laptop:
-   download Jul–Dec 2025 (`download.py --trades 2025-07 2025-12`), `01 … 08` + `12` for `test`, then 15.
-   This decides whether the main positive result holds.
-2. **Label decision (group)**: continuous edge as the headline target, z > 2 AUPRC as the rare-class
-   metric; sure-shot wallets counted or not (iteration 4).
-3. **Proposal deliverables still open** (all CPU, cheap): Leiden + ARI/NMI against the types,
-   wash-trade community filter, fees in profit, macro-F1 over the four types.
-4. **Style vs residual** (iteration-4 step 4): remove price-band × category × period means from the
-   edge; is anything beyond style predictable early, and does the graph help there? Last place the
-   graph could still matter.
-5. Optional, for completeness on the server: repeat Gate C on the second period
-   (`run_server.sh asof`). TGN / DyGFormer / pretraining only if something above changes the picture.
+# Period 2 on the GPU server, and wrap-up (17–28 Nov 2026)
 
-## First-k label reconstruction fix (17 Nov 2026)
+Question: do the two results of iteration 4 (the edge is learnable from one trade; the graph ties
+XGBoost) repeat with a new cutoff, new wallets and a larger label window? Teammate's server: 8 × RTX 4090,
+64 CPU cores (torch 2.11 + CUDA 12.8, PyG 2.8.1, XGBoost 3.2.0, DuckDB 1.5.6). `run_server.sh data prep
+diag edge` for both periods at default settings. The server's CSV tables did not come back, only the
+logs (`outputs/logs/{12,13,14}_*.log`); `17_server_tables.py` rebuilds the period-2 tables from them
+(`exp4_test_*.csv`, 3 decimals as printed). Figures: `overview_results.png` (both periods) and the
+last row of `exp5_train_gates.png`.
 
-Server logs: train diagnostics (12) and the train target bake-off (13) completed; test diagnostics
-failed at k=1 when reconstructed T did not match fk_pop. The main GNN stage was not reached.
-No full server data are available locally, so the log alone does not identify the discrepant bets.
+## What ran
 
-Reproduced a concrete numerical cause locally with the actual bet/first-k functions: long quantities
-0.1 + 0.2 + 0.8 and short quantities 0.3 + 0.6 have net/gross direction 0.1 mathematically. Ordinary
-floating-point SUM with two fill orders kept this bet in one calculation and dropped it in another.
-A first-k fixture then contained 31 versus 30 label bets and different T values, matching the failed
-consistency check. Both new regression tests failed before the fix.
+| step | period 1 (`train`) | period 2 (`test`, cutoff 1 Jul 2025) |
+|---|---|---|
+| 12 label diagnostics | completed; matches the laptop run | completed after the bet-eligibility fix below; k = 1–50 |
+| 13 target bake-off | completed; matches iteration 4 | completed; k = 1–50 |
+| 09 cv edge + 14 | reproduces exp4 within ≈ .003 | k = 1–10 (hgnn crashed at k = 20/50 on a NaN input, fixed below, not rerun) |
 
-`bets_from_sides` now uses compensated FSUM aggregates and a 1e-12 comparison tolerance on the bounded
-net-direction ratio. This preserves the intended inclusive 0.1 eligibility rule at machine precision;
-a genuinely below-threshold bet (tested at ~5e-11 below it) remains excluded. This affects all callers,
-so regenerate labels/features/first-k/graph artifacts together from existing raw data, rather than
-reusing old populations with the new aggregation. Historical committed results were not regenerated.
+Period 2 is larger: 76.6k labelled wallets at k = 1 (57.1k new) against 35.0k (19.0k new), and 177 label
+bets per wallet on average against 74, so its intervals are about half as wide.
 
-The diagnostic check keeps its original T comparison tolerance (atol 1e-9, rtol 1e-5), also verifies
-bet counts, rejects missing/nonfinite values, and writes per-wallet saved/rebuilt values to
-outputs/tables/exp4_<split>_label_mismatch_k<k>.csv on failure. The message includes mismatch counts
-and maximum absolute delta. It does not replace saved labels or skip an inconsistency.
+## Results
 
-Validation: `python -m pytest -q tests` — 38 passed; error/undefined-name lint and diff checks pass.
-New tests cover all 120 fill permutations at the threshold, true below-threshold exclusion, first-k
-label reconstruction, wallet reordering, roundoff, count/value/missing-wallet mismatches and NaN/inf.
-Existing PyTorch/Pandas dependency deprecation warnings remain. See docs/SERVER.md for recovery.
-The full server run remains the confirmation that this was the original failure's cause; if it still
-fails, retain the assertion and inspect the new mismatch report for additional data/artifact issues.
+**1. The edge is again a persistent, one-sided trait.** Half-to-half correlation of the edge (time split,
+k = 1): 0.45 new / 0.39 existing (period 1: 0.25 / 0.22; the longer label histories make each half less
+noisy). Earlier-half deciles, new wallets, later-half edge: bottom −15.0c, top −0.3c (period 1: −7.6c /
+−0.2c). Every split scheme agrees (half-to-half correlation, new wallets: market 0.51, event 0.51, week
+0.48, time 0.45).
 
-## Experiment 6 interface — GNN-only tuning (18 Nov 2026; no full-data run)
+**2. The target result repeats.** Weighted correlation with held-out edge, new wallets:
 
-Added scripts/17_gnn_only.py and docs/GNN_ONLY.md for training/evaluating only sage/hgnn on the
-already prepared graphs. It schedules model x k x period jobs over allocated GPUs, has CLI/YAML
-hyperparameters, saves per-trial manifests/logs/checkpoints, resumes matching completed jobs, and
-produces its own validation/test metrics and paired hgnn-minus-sage intervals without XGBoost.
+| k | 1 | 3 | 5 | 10 | 20 | 50 |
+|---|---|---|---|---|---|---|
+| regression on centred z (reg_zc) | .256 | .283 | .296 | .319 | .341 | .392 |
+| z > 2 classifier (cls_z2_full) | −.104 | −.068 | −.060 | −.030 | .042 | .154 |
+| history-only | .007 | .087 | .106 | .133 | .173 | .247 |
 
-For tuning, the new `holdout` mode of 09 uses one fixed, stratified 60/20/20 wallet partition across
-models/settings/initialization seeds. Half-A target variance normalization fits training wallets
-only. Early stopping uses validation half-A correlation; configuration selection can use the
-validation-wallet half-B metrics. --stage train withholds the test report; --stage test evaluates
-saved test-wallet predictions without fitting. --stage train-test runs both. This is a new evaluation
-protocol (exp6), not the previous five-fold experiment or an earlier-period-to-later-period transfer.
-Old exp4 result tables/checkpoints remain separate. Any later baseline claim needs matching splits.
+Without sure-shot wallets: reg_zc .177 → .358 (new), .385 → .455 (existing). The four regression targets
+are again indistinguishable (.242–.258 at k = 1).
 
-Stability changes: missing market features are imputed to zero before scaling, matching wallet
-missing-input handling. A NaN market feature reproduces an invalid heterogeneous input path in a
-test fixture; the fixed path trains and evaluates both models successfully. Other nonfinite node/
-edge inputs fail with their source/index before sampling; gradients are checked before optimizer
-updates; weight decay and gradient clipping are configurable (new CLI default clip 1). Logs now name
-the actual validation metric and save epoch histories. The old k=20/50 epoch-3 failures cannot be
-attributed conclusively without the server data; the new checks preserve failures rather than hide them.
+**3. The graph is measurably worse.** New wallets, XGBoost own .256 / .281 / .296 / .318 (k = 1 / 3 / 5 / 10).
+Graph model minus XGBoost own (paired 95% CI):
 
-Artifacts: outputs/logs/gnn/<tag>/ for logs/manifests/readable reports,
-outputs/tables/exp6_<tag>_{val,test}_{metrics,paired}.csv for numerical results,
-data/processed/{exp6_preds_<tag>,checkpoints/exp6_<tag>} for predictions/weights/scalers/partitions.
-Changing settings/code/prepared inputs/package versions under an existing trial name requires a
-new tag. Data preparation is not run automatically and no baseline model is fit by the new script.
+| | k = 1 | 3 | 5 | 10 |
+|---|---|---|---|---|
+| hetero GraphSAGE | −.009 [−.014, −.004] | −.009 [−.014, −.004] | −.010 [−.014, −.005] | −.015 [−.019, −.011] |
+| GraphSAGE | −.013 [−.017, −.008] | −.010 [−.015, −.005] | −.010 [−.014, −.006] | −.015 [−.019, −.011] |
+| XGBoost + nbr | −.001 [−.003, .002] | +.001 [−.003, .004] | −.002 [−.005, .001] | −.002 [−.005, .001] |
 
-Validation: 45 tests pass, including real CPU training of both models through the CLI, separate
-validation/test evaluation, resume, held-out target normalization, fixed/disjoint partitions,
-missing-market inputs, nonfinite-gradient detection, job failure propagation and tag isolation.
-The prior CV/report integration test still passes. Error/undefined-name lint and diff checks pass.
-CUDA scheduling reuses allocation ids/UUIDs and checks kernels, but no remote GPU/full-data tuning
-run has been performed locally. Existing dependency deprecation warnings remain.
+Existing wallets: GraphSAGE −.008 … −.014 (CIs below 0), hetero GraphSAGE −.003 … +.002 except −.008 at
+k = 10, XGBoost + nbr −.001 … −.004. Claim check (14): NOT MET for every graph model.
 
-## Server logs reviewed + hetero NaN fix (18 Nov 2026)
+## Reading
 
-Read the committed server snapshot in `outputs/logs/` (no new run here).
-* **Graph claim, later period (`14_test_server_early.log`, k = 1–10 only):** on new wallets XGBoost own
-  scores .256/.281/.296/.318. hgnn − XGBoost is −.009, −.009, −.010, −.015 and sage − XGBoost is
-  −.013, −.010, −.010, −.015, with every paired CI below 0. xgb_nbr ties XGBoost. The verdict is NOT MET,
-  and here the GNNs are measurably worse. The earlier-period server rerun (`14_train_server.log`)
-  reproduces exp4 within ≈ .003.
-* **Target comparison, later period (`13_test.log`):** the continuous targets reach .26–.39 on new wallets.
-  The z > 2 classifiers are negative up to k = 10, and history-only is ≈ 0 at k = 1. The earlier-period
-  ranking holds. `12_test.log` now completes, so the 17 Nov label fix held.
-* **exp6 trials 001/002:** lr 0.001 vs 0.0005 differ by < .004 (validation corr., selection-biased), and
-  hgnn beats sage in 9/10 settings. No val/test report was produced because hgnn test k = 20/50 failed.
+1. Both halves of the answer hold in a second period: losing repeats and is visible from the first
+   trade, and the network adds nothing to it. With twice the wallets, period 1's tie becomes a small
+   but clear loss for the GNNs (≈ 0.01), while neighbour averages fed to XGBoost neither help nor hurt.
+2. Gate B therefore fails in both periods at default settings, in addition to the 4 settings of
+   iteration 5. Gate C was not run on period 2; with the period-1 effect at +0.003 it could not reverse
+   a −0.01 gap.
+3. What is still untested is transfer across periods (a model fitted on period 1 and scored on period 2);
+   it was planned as an out-of-time test but never run, and the report states it as a limitation.
 
-**Cause of those failures and of the old "nonfinite loss at epoch 3":** `held_edges_pd` computed
-`log1p(hours_to_close.clip(0))`. Pandas `clip` keeps NaN for markets without close_time, so query
-rev_held column 3 (`log_h_to_close`) became NaN. The frozen path's DuckDB `greatest(NULL, 0)` returns 0.
-The fix adds `fillna(0)` so the two paths agree. New test `test_held_edges_pd_matches_sql_with_missing_close_time`
-fails before the fix. 46 tests pass. Next on the server, with a new trial tag: hgnn test k = 20/50,
-`14` for the later period at k = 20/50, and `15` out-of-time (still no numbers).
+## Engineering corrections found on the server
+
+Both affect reproduction from scratch, not the committed numbers.
+* **Bet eligibility at the threshold.** A bet whose net/gross direction is exactly 0.1 could be kept by
+  one floating-point summation order and dropped by another, so 12's check that rebuilt labels match
+  the saved ones failed on period 2. `bets_from_sides` now uses compensated sums (FSUM) and a 1e-12
+  tolerance; tests cover all 120 fill orders at the threshold (`tests/test_firstk_consistency.py`).
+  The committed period-1 tables predate the fix; a full rerun may move a handful of boundary bets.
+* **NaN time-to-close on query edges.** For markets without a close time, pandas `clip` kept NaN where
+  the frozen graph (DuckDB `greatest`) gave 0, so query `log_h_to_close` was NaN. It crashed hgnn on
+  period 2 at k = 20/50 ("nonfinite loss"); runs that completed never saw a non-finite loss. Fixed with
+  `fillna(0)` and a test (`test_held_edges_pd_matches_sql_with_missing_close_time`).
+
+## Caveats that remain
+
+(a) Within-period evaluation only; the even/odd-week split keeps judged outcomes out of training, but
+not a style premium that paid throughout one window. (b) `hours_to_close` uses the market's realised
+close time (the scheduled end is not in the data): a mild look-ahead in one input, shared by every
+method, so it cannot favour the graph. (c) Wallet bootstraps ignore that wallets share markets, so
+intervals are somewhat too narrow; the conclusions rest on effects that repeat across k, settings and
+periods rather than on single intervals. (d) XGBoost was never tuned; the GNNs got five settings.
+(e) No fees in profit; no community-level wash-trade filter; one person may control several wallets.

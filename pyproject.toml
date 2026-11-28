@@ -5,7 +5,6 @@ description = "Skilled or Lucky? Early trader typing on Polymarket trading graph
 requires-python = ">=3.10,<3.13"
 dependencies = [
   "duckdb>=1.1",
-  "polars>=1.0",
   "pandas>=2.0",
   "pyarrow>=15",
   "numpy>=1.26",
@@ -14,17 +13,13 @@ dependencies = [
   "xgboost>=2.0",
   "matplotlib>=3.8",
   "pyyaml>=6",
-  "tqdm",
   "huggingface_hub>=0.24",
   "torch>=2.3",
   "torch_geometric>=2.5",
 ]
 
 [project.optional-dependencies]
-community = ["igraph", "leidenalg"]
-# On a CUDA box, also install the PyG extensions for node2vec / TGN random walks:
-#   pip install pyg_lib torch_scatter torch_sparse torch_cluster -f https://data.pyg.org/whl/torch-${TORCH}+${CUDA}.html
-dev = ["pytest", "ruff", "jupyterlab"]
+dev = ["pytest", "ruff"]
 
 [build-system]
 requires = ["setuptools>=68"]

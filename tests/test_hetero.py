@@ -3,9 +3,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from pmgraph.hetero import CSR, Graph, sample_batch, train_hetero  # noqa: E402
+from pmgraph.hetero import CSR, Graph, require_finite, sample_batch, train_hetero  # noqa: E402
 
 
 def _toy(seed=0):
@@ -92,3 +93,29 @@ def test_held_edges_pd_matches_sql_with_missing_close_time():
     pdf = held_edges_pd(o).sort_values(["nid", "market_id"]).reset_index(drop=True)
     assert np.isfinite(pdf[HELD_ATTRS].to_numpy()).all()
     np.testing.assert_allclose(pdf[HELD_ATTRS].to_numpy(float), sql[HELD_ATTRS].to_numpy(float), rtol=1e-9)
+
+
+def test_nonfinite_graph_inputs_report_the_source():
+    values = np.ones((3, 5), np.float32)
+    values[2, 4] = np.nan
+    with pytest.raises(ValueError, match=r"frozen.market.x: nonfinite input at index \(2, 4\)"):
+        require_finite(values, "frozen.market.x")
+
+
+def test_nonfinite_gradient_is_caught_before_optimizer_update(monkeypatch, tmp_path):
+    import torch
+    import pmgraph.hetero as hetero
+    original = hetero.HeteroSAGE
+
+    def bad_gradient_model(*args, **kwargs):
+        model = original(*args, **kwargs)
+        next(model.parameters()).register_hook(lambda grad: torch.full_like(grad, float("nan")))
+        return model
+    monkeypatch.setattr(hetero, "HeteroSAGE", bad_gradient_model)
+    graph, target = _reg_graph(5, 1.0)
+    path = tmp_path / "bad.pt"
+    with pytest.raises(FloatingPointError, match="nonfinite gradient at epoch 1"):
+        train_hetero(graph, ["cp"], target, {"train": np.arange(360), "val": np.arange(360, 480)}, 0,
+                     dict(device="cpu", hidden=8, fanout=[2, 2], batch=64, epochs=2, grad_clip=1),
+                     objectives=["reg"], checkpoint_path=path, log=lambda *a: None)
+    assert not path.exists()
